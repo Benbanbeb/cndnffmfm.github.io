@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Case Closed Viewer - File Access</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load hls.js for playing M3U8 streams -->
+    <script src="https://cdn.jsdelivr.net/npm/hls.js@1.5.0"></script>
+    <style>
+        /* Custom scrollbar for a cooler look */
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #0f172a; } /* dark background */
+        ::-webkit-scrollbar-thumb { background: #3b82f6; border-radius: 4px; } /* blue scrollbar */
+        ::-webkit-scrollbar-thumb:hover { background: #60a5fa; }
+
+        /* Custom glow effect for the container to match the cool/blue theme */
+        .glow-border {
+            box-shadow: 0 0 15px rgba(59, 130, 246, 0.5), 0 0 5px rgba(59, 130, 246, 0.8) inset;
+        }
+
+        /* Aspect ratio for the video player container */
+        .video-wrapper {
+            position: relative;
+            width: 100%;
+            padding-top: 56.25%; /* 16:9 Aspect Ratio */
+            cursor: pointer;
+        }
+
+        .video-wrapper video {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* --- Custom Controls Styling --- */
+        .custom-controls {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            right: 0;
+            height: 4rem;
+            background: rgba(0, 0, 0, 0.75);
+            display: flex;
+            align-items: center;
+            padding: 0 1rem;
+            opacity: 0;
+            transition: opacity 0.2s ease-in-out;
+            z-index: 10;
+        }
+
+        .video-wrapper:hover .custom-controls,
+        .video-wrapper.active .custom-controls {
+            opacity: 1;
+        }
+
+        .progress-bar-container {
+            flex-grow: 1;
+            height: 8px;
+            background: #475569;
+            border-radius: 4px;
+            margin: 0 1rem;
+            cursor: pointer;
+        }
+
+        .progress-bar {
+            height: 100%;
+            width: 0%;
+            background: #3b82f6;
+            border-radius: 4px;
+            transition: width 0.1s linear;
+        }
+        
+        /* Volume Slider Customization */
+        #volume-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 4px;
+            border-radius: 2px;
+            background: #475569;
+        }
+        #volume-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background: #3b82f6;
+            cursor: pointer;
+            box-shadow: 0 0 2px rgba(0, 0, 0, 0.6);
+        }
+
+        /* Hidden video controls */
+        .video-wrapper video::-webkit-media-controls { display: none !important; }
+        .video-wrapper video { pointer-events: none; }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 min-h-screen font-sans flex flex-col items-center">
+
+    <!-- Global State Variables (Hidden) -->
+    <script>
+        // Data for the main content grid
+        const GRID_DATA = [
+            { id: 1, title: 'Case Closed', imageUrl: 'https://anikai.to/watch/case-closed-7qyn', isClickable: true },
+            // 15 empty boxes as requested (8x2 grid means 16 total boxes, 1 is taken, 15 are empty)
+            ...Array(15).fill().map((_, i) => ({ id: i + 2, title: 'Untitled', imageUrl: 'https://placehold.co/400x300/1e293b/94a3b8?text=Untitled+Content', isClickable: false }))
+        ];
+
+        // The specific M3U8 video links for episodes 1-5 (UPDATED)
+        const EPISODE_LINKS = {
+            1: 'https://rrr.pro25zone.site/p83e/c5/h6a90f70b8d237f94866b6cfc2c7906afdb8423c6639e9e32f0742e3037b160b4eb5c9d8cb9be75c7c50ae72297d2e44d3b0879042c960fe70a8ac89d53a146e35d/4/aGxzLzEwODAvMTA4MA,Ktm0Vt9-cJyXbGG_O3gV_5vGK-kpiQ.m3u8',
+            2: 'https://rrr.hub26link.site/pz78/c5/h6a90f70b8d237f94866b6cfc286349bddedc7dc1328a9163a76b28752cfe69ace95b899eb0e27ac0c102a43593daa34230433f013ccb0bbe198bcdd60ebb5bf2/4/aGxzLzEwODAvMTA4MA,Ktm0Vt9-cJyXbGG_O3gV_5vGK-kpiQ.m3u8',
+            3: 'https://rrr.megaup.cc/pz78/v5/bapD3C40jf5WGa2z8KGNJvd7cfcEyipFjp2sodSz-aazpW4mesOJ6wMECpDeb1u5DPFlkRm7JDfRF2JfLSfQZqghR-8D0H4YPQRX3-IzQLrNqkrGuGp4lWm9vNC4S8a4byRduf_z7/hls/720/720.m3u8',
+            4: 'https://rrr.megaup.cc/p5qm/v5/bapD3C40jf5WGa2z8KmNJvd7cfcEyipFrpzU3dSv-dq_2DomesOJ6wMECpDeb1u5DPFlkRm7JDfRF2JfLSfQZqghR-8D0H4YPQRX3-IzQLrNqkrGuGp4lWm8gcnsS8a4byRduf_z7/hls/720/720.m3u8',
+            5: 'https://rrr.megaup.cc/pmjz/v5/bapD3C40jf5WGa2z8K2NJvd7cfcEyipFnpz0odS3-aKzoXImesOJ6wMECpDeb1u5DPFlkRm7JDfRF2JfLSfQZqghR-8D0H4YPQRX3-IzQLrNqkrGuGp4lWm94aWwS8a4byRduf_z7/hls/720/720.m3u8'
+        };
+
+        let hlsInstance = null;
+        let video = null; // Reference to the video element
+        let playerWrapper = null; // Reference to the video wrapper for fullscreen
+        let isSeeking = false; // Flag to prevent progress bar update during seek
+        let lastVolume = 1; // Store last volume before mute
+
+        // --- View Management ---
+
+        function showMessage(title, message) {
+            const modal = document.getElementById('message-modal');
+            document.getElementById('modal-title').textContent = title;
+            document.getElementById('modal-message').textContent = message;
+            modal.classList.remove('hidden');
+            setTimeout(() => modal.classList.remove('opacity-0'), 10);
+        }
+
+        function hideMessage() {
+            const modal = document.getElementById('message-modal');
+            modal.classList.add('opacity-0');
+            setTimeout(() => modal.classList.add('hidden'), 300);
+        }
+
+        function setView(viewName) {
+            // Hide all views initially for transition management
+            document.getElementById('grid-screen').classList.add('hidden', 'opacity-0');
+            document.getElementById('player-screen').classList.add('hidden', 'opacity-0');
+
+            let targetElement = null;
+            if (viewName === 'grid') {
+                targetElement = document.getElementById('grid-screen');
+                // When navigating to the grid, ensure the initial state is visible (no content)
+                const gridContainer = document.getElementById('content-grid');
+                gridContainer.innerHTML = '<p class="col-span-full text-center text-gray-400 mt-12">Search for "Case Closed" to reveal the content.</p>';
+                document.getElementById('grid-message').textContent = '';
+                document.getElementById('search-input').value = '';
+                
+                // Pause video and destroy HLS instance when leaving player view
+                if (video) video.pause();
+                if (hlsInstance) {
+                    hlsInstance.destroy();
+                    hlsInstance = null;
+                }
+
+            } else if (viewName === 'player') {
+                targetElement = document.getElementById('player-screen');
+                // Auto-load Episode 1 when entering the player view
+                loadEpisode(1);
+            }
+
+            if (targetElement) {
+                targetElement.classList.remove('hidden');
+                setTimeout(() => targetElement.classList.remove('opacity-0'), 10); // Fade-in effect
+            }
+        }
+
+        // --- Grid Logic ---
+
+        function handleSearchKey(event) {
+            if (event.key === 'Enter') {
+                const query = document.getElementById('search-input').value.trim();
+                performSearch(query);
+            }
+        }
+
+        function performSearch(query) {
+            const message = document.getElementById('grid-message');
+            const gridContainer = document.getElementById('content-grid');
+
+            // Clear previous message and content
+            message.textContent = '';
+            gridContainer.innerHTML = '';
+            
+            if (query.toLowerCase() === 'case closed') {
+                // If the search is exactly "Case Closed" (case insensitive), render the full grid.
+                renderGrid(GRID_DATA);
+            } else {
+                // For any other search, display the "oops try again" message.
+                gridContainer.innerHTML = '<p class="col-span-full text-center text-gray-400 mt-12">Search for "Case Closed" to reveal the content.</p>';
+                message.textContent = `Oops, try again.`;
+            }
+        }
+
+        function renderGrid(data) {
+            const gridContainer = document.getElementById('content-grid');
+            gridContainer.innerHTML = ''; // Clear previous content
+
+            data.forEach(item => {
+                const card = document.createElement('div');
+                card.className = `p-2 rounded-xl bg-gray-800 transition transform hover:scale-105 duration-300 shadow-lg ${item.isClickable ? 'cursor-pointer hover:border-blue-500 border-2 border-transparent glow-border' : 'cursor-default opacity-70 border-2 border-transparent'}`;
+                
+                if (item.isClickable) {
+                    card.onclick = () => setView('player');
+                }
+
+                card.innerHTML = `
+                    <div class="h-0 pb-[75%] relative overflow-hidden rounded-lg">
+                        <img src="${item.imageUrl}" alt="${item.title}" onerror="this.onerror=null;this.src='https://placehold.co/400x300/1e293b/94a3b8?text=${item.isClickable ? 'CASE+CLOSED' : 'UNTITLED'}'" class="absolute inset-0 w-full h-full object-cover">
+                    </div>
+                    <div class="pt-2">
+                        <p class="text-sm font-semibold truncate ${item.isClickable ? 'text-blue-400' : 'text-gray-400'}">
+                            ${item.title}
+                        </p>
+                    </div>
+                `;
+                gridContainer.appendChild(card);
+            });
+            document.getElementById('grid-message').textContent = '';
+        }
+
+        // --- Custom Player Logic ---
+
+        function formatTime(seconds) {
+            const date = new Date(null);
+            date.setSeconds(seconds);
+            return date.toISOString().substr(11, 8).replace(/^00:?/, ''); // Format as M:SS or H:MM:SS
+        }
+
+        function togglePlayPause() {
+            if (!video) return;
+
+            if (video.paused || video.ended) {
+                video.play();
+            } else {
+                video.pause();
+            }
+        }
+
+        function updatePlayButton() {
+            const icon = document.getElementById('play-pause-icon');
+            if (!icon) return;
+
+            if (video.paused || video.ended) {
+                // Play icon (Triangle)
+                icon.innerHTML = `<svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M6 3l15 9-15 9V3z"></path></svg>`;
+            } else {
+                // Pause icon (Two vertical bars)
+                icon.innerHTML = `<svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"></path></svg>`;
+            }
+        }
+
+        function updateProgressBar() {
+            const progressBar = document.getElementById('progress-bar');
+            const currentTimeDisplay = document.getElementById('current-time');
+            const totalTimeDisplay = document.getElementById('total-time');
+
+            if (!video || !progressBar) return;
+
+            const percent = (video.currentTime / video.duration) * 100;
+            progressBar.style.width = percent + '%';
+            
+            currentTimeDisplay.textContent = formatTime(video.currentTime);
+            if (isFinite(video.duration)) {
+                 totalTimeDisplay.textContent = formatTime(video.duration);
+            }
+        }
+
+        function seekVideo(e) {
+            const progressBarContainer = document.getElementById('progress-bar-container');
+            if (!video || !progressBarContainer) return;
+
+            const rect = progressBarContainer.getBoundingClientRect();
+            const clickX = e.clientX - rect.left;
+            const width = rect.width;
+            const percent = clickX / width;
+            
+            const newTime = video.duration * percent;
+            if (isFinite(newTime)) {
+                video.currentTime = newTime;
+            }
+        }
+        
+        function setupProgressListeners() {
+            const progressBarContainer = document.getElementById('progress-bar-container');
+            const wrapper = document.getElementById('video-player-wrapper');
+
+            // Handle mouse down on progress bar
+            progressBarContainer.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                isSeeking = true;
+                wrapper.classList.add('active'); // Keep controls visible
+                seekVideo(e); // Seek immediately on click
+            });
+
+            // Handle mouse move while seeking is active
+            document.addEventListener('mousemove', (e) => {
+                if (isSeeking) {
+                    seekVideo(e);
+                }
+            });
+
+            // Handle mouse up (end of seeking)
+            document.addEventListener('mouseup', () => {
+                if (isSeeking) {
+                    isSeeking = false;
+                    wrapper.classList.remove('active');
+                }
+            });
+        }
+        
+        function toggleFullscreen() {
+            if (document.fullscreenElement) {
+                document.exitFullscreen();
+            } else {
+                playerWrapper.requestFullscreen().catch(err => {
+                    console.error(`Error attempting to enable full-screen mode: ${err.message}`);
+                    showMessage("Fullscreen Error", `Could not activate fullscreen. Reason: ${err.message}`);
+                });
+            }
+        }
+
+        // --- Volume/Mute Logic ---
+
+        function updateVolumeIcon() {
+            const icon = document.getElementById('volume-icon');
+            if (!icon || !video) return;
+
+            if (video.muted || video.volume === 0) {
+                // Mute icon
+                icon.innerHTML = `<svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M7 9v6h4l5 5V4l-5 5H7zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 4.45v2.02c2.05.51 3.5 2.31 3.5 4.53s-1.45 4.02-3.5 4.53v2.02c3.15-.78 5.5-3.6 5.5-6.57s-2.35-5.79-5.5-6.57z"></path></svg>`;
+            } else if (video.volume < 0.5) {
+                // Low volume icon
+                icon.innerHTML = `<svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M18.5 12c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM5 10v4h3l4 4V6l-4 4H5z"></path></svg>`;
+            } else {
+                // High volume icon
+                icon.innerHTML = `<svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 4.45v2.02c2.05.51 3.5 2.31 3.5 4.53s-1.45 4.02-3.5 4.53v2.02c3.15-.78 5.5-3.6 5.5-6.57s-2.35-5.79-5.5-6.57z"></path></svg>`;
+            }
+        }
+
+        function toggleMute() {
+            if (!video) return;
+
+            if (video.muted) {
+                video.muted = false;
+                video.volume = lastVolume; // Restore volume
+            } else {
+                lastVolume = video.volume > 0 ? video.volume : 0.5; // Save current volume, default to 0.5 if already 0
+                video.muted = true;
+            }
+            document.getElementById('volume-slider').value = video.muted ? 0 : video.volume * 100;
+            updateVolumeIcon();
+        }
+
+        function setVolume(e) {
+            if (!video) return;
+            const newVolume = e.target.value / 100;
+            video.volume = newVolume;
+            video.muted = (newVolume === 0);
+            lastVolume = newVolume > 0 ? newVolume : lastVolume;
+            updateVolumeIcon();
+        }
+
+        // --- Cast and Download Logic ---
+
+        function handleDownload() {
+            if (!video) return;
+            const episodeNumber = document.getElementById('current-episode-title').textContent.match(/Episode (\d+)/)?.[1] || '1';
+            const url = EPISODE_LINKS[episodeNumber];
+
+            // HLS streams are segmented (.m3u8), making direct download of the video file impossible 
+            // from a simple button. We open the M3U8 link in a new tab, which may prompt a download 
+            // of the playlist file itself, or let the browser handle it.
+            window.open(url, '_blank');
+
+            showMessage(
+                "Download Link Opened", 
+                "The video stream playlist (.m3u8) has been opened in a new tab. Direct video file download is complex for segmented streams, but this file can be used with specialized video tools."
+            );
+        }
+
+        function handleCast() {
+            // Cannot implement actual Chromecast/Casting functionality due to iframe security restrictions.
+            showMessage(
+                "Casting Disabled", 
+                "Casting features like Chromecast require specific network and security permissions that are not available in this embedded environment. Please try viewing on a non-embedded web page for casting support."
+            );
+        }
+        
+        function initializePlayerEvents() {
+            if (!video) return;
+
+            // Player events
+            video.addEventListener('play', updatePlayButton);
+            video.addEventListener('pause', updatePlayButton);
+            video.addEventListener('ended', updatePlayButton);
+            video.addEventListener('timeupdate', updateProgressBar);
+            video.addEventListener('loadedmetadata', () => {
+                updateProgressBar();
+                // Set initial volume state and listeners
+                video.volume = 1; // Start at full volume
+                document.getElementById('volume-slider').value = 100;
+                updateVolumeIcon();
+            });
+
+            // Custom controls clicks
+            document.getElementById('play-pause-btn').onclick = togglePlayPause;
+            document.getElementById('fullscreen-btn').onclick = toggleFullscreen;
+            document.getElementById('download-btn').onclick = handleDownload;
+            document.getElementById('cast-btn').onclick = handleCast;
+            
+            // Volume listeners
+            document.getElementById('mute-btn').onclick = toggleMute;
+            document.getElementById('volume-slider').oninput = setVolume;
+
+            // Click anywhere on the video wrapper to toggle play/pause (unless clicking controls)
+            document.getElementById('video-player-wrapper').onclick = (e) => {
+                const controls = document.querySelector('.custom-controls');
+                // Check if the click target is outside the controls bar
+                if (!controls.contains(e.target)) {
+                    togglePlayPause();
+                }
+            };
+
+            setupProgressListeners();
+            updatePlayButton();
+        }
+
+
+        // --- Episode Loading Logic ---
+
+        function loadEpisode(episodeNumber) {
+            video = document.getElementById('video-player');
+            playerWrapper = document.getElementById('video-player-wrapper');
+            const url = EPISODE_LINKS[episodeNumber];
+            const titleElement = document.getElementById('current-episode-title');
+            
+            titleElement.textContent = `Case Closed - Episode ${episodeNumber}`;
+
+            // Clean up previous HLS instance if it exists
+            if (hlsInstance) {
+                hlsInstance.destroy();
+                hlsInstance = null;
+            }
+
+            // Highlight the active button
+            document.querySelectorAll('#episode-buttons button').forEach(btn => {
+                btn.classList.remove('bg-blue-600', 'hover:bg-blue-700', 'glow-border');
+                btn.classList.add('bg-gray-700', 'hover:bg-gray-600');
+            });
+            document.getElementById(`ep-btn-${episodeNumber}`).classList.add('bg-blue-600', 'hover:bg-blue-700', 'glow-border');
+            document.getElementById(`ep-btn-${episodeNumber}`).classList.remove('bg-gray-700', 'hover:bg-gray-600');
+
+            // HLS Setup
+            if (Hls.isSupported()) {
+                hlsInstance = new Hls();
+                hlsInstance.loadSource(url);
+                hlsInstance.attachMedia(video);
+                hlsInstance.on(Hls.Events.MANIFEST_PARSED, function() {
+                    video.play();
+                });
+                hlsInstance.on(Hls.Events.ERROR, function (event, data) {
+                    if (data.fatal) {
+                        titleElement.textContent = `Error loading Episode ${episodeNumber}. Attempting fallback.`;
+                        console.error('HLS Fatal Error:', data.details);
+                        // Fallback to native video playback if HLS fails fatally
+                        video.src = url;
+                        video.load();
+                        video.play();
+                    }
+                });
+            } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+                // Native support for HLS (Safari/iOS)
+                video.src = url;
+                video.load();
+                video.play();
+            } else {
+                titleElement.textContent = `Your browser does not support video playback for this stream type.`;
+            }
+        }
+
+        // --- Initialization ---
+
+        function initializeEpisodeButtons() {
+            const container = document.getElementById('episode-buttons');
+            container.innerHTML = '';
+            for (let i = 1; i <= 5; i++) {
+                const button = document.createElement('button');
+                button.id = `ep-btn-${i}`;
+                button.textContent = i;
+                button.className = `px-6 py-4 text-lg font-bold rounded-lg transition duration-200 shadow-md ${i === 1 ? 'bg-blue-600 hover:bg-blue-700 glow-border' : 'bg-gray-700 hover:bg-gray-600'}`;
+                button.onclick = () => loadEpisode(i);
+                container.appendChild(button);
+            }
+        }
+
+        // Set initial view and setup player events on page load
+        document.addEventListener('DOMContentLoaded', () => {
+            initializeEpisodeButtons();
+            setView('grid'); // Start directly with the grid screen
+            
+            // Wait for elements to be fully rendered before initializing player events
+            setTimeout(initializePlayerEvents, 500); 
+        });
+    </script>
+
+    <!-- Message Modal/Toast Container (Used instead of alert/confirm) -->
+    <div id="message-modal" class="hidden opacity-0 fixed inset-0 bg-black bg-opacity-70 z-50 flex items-center justify-center transition-opacity duration-300" onclick="hideMessage()">
+        <div class="bg-gray-800 p-6 rounded-xl shadow-2xl w-full max-w-sm mx-4 transform transition-all duration-300" onclick="event.stopPropagation()">
+            <h3 id="modal-title" class="text-xl font-bold text-blue-400 mb-4"></h3>
+            <p id="modal-message" class="text-gray-300 mb-6"></p>
+            <button onclick="hideMessage()" class="w-full py-2 bg-blue-600 hover:bg-blue-700 rounded-lg font-semibold transition">Close</button>
+        </div>
+    </div>
+
+
+    <!-- 2. MAIN GRID SCREEN -->
+    <div id="grid-screen" class="w-full max-w-7xl mx-auto p-4 md:p-8 transition-opacity duration-500">
+        <header class="mb-8 flex flex-col md:flex-row justify-between items-center">
+            <h1 class="text-4xl font-extrabold text-blue-400 tracking-wider mb-4 md:mb-0">DETECTIVE FILES</h1>
+            
+            <div class="relative w-full md:w-96">
+                <input type="text" id="search-input" placeholder="Search for Case Files (e.g., Case Closed)"
+                       class="w-full px-4 py-3 pl-10 rounded-lg bg-gray-700 text-gray-100 placeholder-gray-400 focus:ring-blue-500 focus:border-blue-500 border-gray-600 transition duration-150"
+                       onkeydown="handleSearchKey(event)">
+                <svg class="w-5 h-5 absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+            </div>
+        </header>
+
+        <div id="content-grid" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-4 sm:gap-6">
+            <!-- Grid items will be injected here by JavaScript -->
+            <p class="col-span-full text-center text-gray-400 mt-12">Search for "Case Closed" to reveal the content.</p>
+        </div>
+
+        <p id="grid-message" class="text-center mt-8 text-lg text-red-400 h-6"></p>
+    </div>
+
+    <!-- 3. VIDEO PLAYER SCREEN -->
+    <div id="player-screen" class="hidden opacity-0 w-full max-w-7xl mx-auto p-4 md:p-8 transition-opacity duration-500">
+        <button onclick="setView('grid')"
+                class="mb-6 px-4 py-2 bg-gray-700 hover:bg-gray-600 text-blue-400 font-semibold rounded-lg flex items-center transition duration-200">
+            <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
+            Back to Files
+        </button>
+
+        <h2 id="current-episode-title" class="text-3xl font-bold text-blue-300 mb-6">Case Closed - Episode Viewer</h2>
+        
+        <!-- Player layout: Player on left, episode selectors on right -->
+        <div class="flex flex-col lg:flex-row gap-8">
+            
+            <!-- Left: Video Player -->
+            <div class="lg:w-3/4 flex-grow bg-gray-800 p-4 rounded-xl shadow-2xl glow-border">
+                <div id="video-player-wrapper" class="video-wrapper rounded-lg overflow-hidden bg-black">
+                    <!-- Video element without default controls -->
+                    <video id="video-player" class="w-full h-full"></video>
+
+                    <!-- Custom Controls Overlay -->
+                    <div class="custom-controls">
+                        
+                        <!-- Play/Pause Button -->
+                        <button id="play-pause-btn" class="text-white hover:text-blue-400 transition" aria-label="Play/Pause">
+                            <span id="play-pause-icon">
+                                <!-- Default to Play Icon -->
+                                <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M6 3l15 9-15 9V3z"></path></svg>
+                            </span>
+                        </button>
+                        
+                        <!-- Current Time -->
+                        <span id="current-time" class="ml-3 text-sm text-gray-300 w-12 text-center">0:00</span>
+
+                        <!-- Progress Bar -->
+                        <div id="progress-bar-container" class="progress-bar-container">
+                            <div id="progress-bar" class="progress-bar"></div>
+                        </div>
+
+                        <!-- Total Time -->
+                        <span id="total-time" class="mr-3 text-sm text-gray-300 w-12 text-center">0:00</span>
+                        
+                        <!-- Right Side Controls (Download, Cast, Volume, Fullscreen) -->
+                        <div class="ml-auto flex items-center space-x-4">
+
+                            <!-- Download Button -->
+                            <button id="download-btn" class="text-white hover:text-blue-400 transition" aria-label="Download Video">
+                                <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"></path></svg>
+                            </button>
+
+                            <!-- Cast Button (Chromecast/Airplay) -->
+                            <button id="cast-btn" class="text-white hover:text-blue-400 transition" aria-label="Cast to TV">
+                                <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M21 3H3c-1.1 0-2 .9-2 2v3h2V5h18v14h-7v2h7c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zM1 18v3h3c0-1.66-1.34-3-3-3zm0-4v2c2.76 0 5 2.24 5 5h2c0-3.87-3.13-7-7-7zm0-4v2c4.85 0 9 3.96 9 9h2c0-6.07-5.03-11-11-11z"></path></svg>
+                            </button>
+
+                            <!-- Volume Control Group -->
+                            <div class="flex items-center group relative hidden md:flex">
+                                <button id="mute-btn" class="text-white hover:text-blue-400 transition" aria-label="Mute/Unmute">
+                                    <span id="volume-icon">
+                                        <!-- Default High Volume Icon -->
+                                        <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 4.45v2.02c2.05.51 3.5 2.31 3.5 4.53s-1.45 4.02-3.5 4.53v2.02c3.15-.78 5.5-3.6 5.5-6.57s-2.35-5.79-5.5-6.57z"></path></svg>
+                                    </span>
+                                </button>
+                                <!-- Volume Slider -->
+                                <input type="range" id="volume-slider" min="0" max="100" value="100"
+                                       class="w-20 ml-2 h-1 rounded-lg appearance-none cursor-pointer bg-gray-600 focus:outline-none transition duration-200">
+                            </div>
+
+                            <!-- Fullscreen Button -->
+                            <button id="fullscreen-btn" class="text-white hover:text-blue-400 transition" aria-label="Toggle Fullscreen">
+                                <svg class="w-6 h-6" fill="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"></path></svg>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right: Episode Selector -->
+            <div class="lg:w-1/4">
+                <h3 class="text-xl font-semibold text-gray-200 mb-4">Select Episode (1-5)</h3>
+                <div id="episode-buttons" class="grid grid-cols-3 gap-3">
+                    <!-- Buttons will be injected here by JavaScript -->
+                </div>
+                <div class="mt-6 p-4 bg-gray-800 rounded-lg text-sm text-gray-400">
+                    <p class="font-semibold text-blue-400 mb-2">Note on Functionality:</p>
+                    <ul class="list-disc list-inside space-y-1">
+                        <li>**Download**: The button attempts to open the HLS link in a new tab. Direct video file download is not possible from HLS.</li>
+                        <li>**Cast**: Casting features are disabled in this embedded environment due to security restrictions.</li>
+                        <li>**Playback**: Uses hls.js for maximum compatibility with HLS video streams.</li>
+                    </ul>
+                </div>
+            </div>
+
+        </div>
+    </div>
+
+</body>
+</html>
